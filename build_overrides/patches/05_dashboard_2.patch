@@ -1,0 +1,65 @@
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -95,6 +105,9 @@
+         self.voice_runtime.start()
+         self._refresh_loop()
+         root.protocol("WM_DELETE_WINDOW", self._on_close)
++        root.bind("<Unmap>", self._on_minimize_event, add="+")
++        if self.settings.get("auto_start_telemetry", True):
++            root.after(800, self._start_listener)
+ 
+     def _style(self):
+         style = ttk.Style()
+@@ -127,7 +140,7 @@
+                  font=("Segoe UI", 9, "bold")).pack(anchor="w")
+         right = tk.Frame(header, bg="#11161d")
+         right.pack(side="right", padx=22)
+-        tk.Label(right, text="STAGE 2  •  F1 2014 TELEMETRY DECODER", bg="#11161d", fg=self.MUTED,
++        tk.Label(right, text="ADVANCED RACE ENGINEER  •  F1 2014", bg="#11161d", fg=self.MUTED,
+                  font=("Segoe UI", 9, "bold")).pack(anchor="e")
+         tk.Label(right, text="Live vehicle data — legacy API v3 decoder", bg="#11161d",
+                  fg=self.MUTED, font=("Segoe UI", 8)).pack(anchor="e")
+@@ -246,6 +259,12 @@
+         tk.Button(voice_buttons, text="RADIO HISTORY", command=self._show_radio_history,
+                   bg=self.PANEL, fg=self.TEXT, relief="flat", padx=9, pady=4,
+                   font=("Segoe UI", 8, "bold")).pack(side="left", padx=5)
++        tk.Button(voice_buttons, text="SESSION ANALYSIS", command=self._show_session_analysis,
++                  bg=self.PANEL, fg=self.TEXT, relief="flat", padx=9, pady=4,
++                  font=("Segoe UI", 8, "bold")).pack(side="left", padx=5)
++        tk.Button(voice_buttons, text="HIDE TO TRAY", command=self._hide_to_tray,
++                  bg=self.PANEL, fg=self.TEXT, relief="flat", padx=9, pady=4,
++                  font=("Segoe UI", 8, "bold")).pack(side="left", padx=5)
+ 
+         self.decoder_note = tk.Label(left_panel,
+             text="Waiting for a valid 264-byte F1 2014 packet. Tyre wear/temperature and weather are not decoded from this feed.",
+@@ -337,12 +356,29 @@
+             save_settings(self.settings)
+             self.reader = UDPReader(host, port,
+                 capture_enabled=self.settings.get("capture_enabled", True),
+-                capture_directory=PROJECT_DIR / self.settings.get("capture_directory", "captures"))
++                capture_directory=PROJECT_DIR / self.settings.get("capture_directory", "captures"),
++                on_packet=self._on_telemetry_packet)
+             self.reader.start()
+             self.start_button.configure(state="disabled")
+             self.stop_button.configure(state="normal")
+         except (ValueError, OSError) as exc:
+             messagebox.showerror("Cannot start UDP listener", str(exc))
++
++    def _on_telemetry_packet(self, payload, address=None, received_at=None):
++        """Decode and record every UDP packet once, independent of GUI refresh rate."""
++        decoded, error = try_decode_f1_2014_packet(payload)
++        if decoded is None:
++            return
++        self.latest_decoded = decoded
++        snapshot = self.telemetry_session.add_packet(decoded, received_at=received_at)
++        if snapshot and self.settings.get("live_coaching_enabled", True):
++            self.live_coach.evaluate(snapshot)
++
++    def _live_coach_message(self, message):
++        # Called by the UDP reader thread; TTS owns its own worker and UI callbacks
++        # are marshalled through Tk's event queue.
++        if hasattr(self, "voice_runtime"):
++            self.voice_runtime.speak_coaching(message)
+ 
+     def _stop_listener(self):
+         if self.reader:
