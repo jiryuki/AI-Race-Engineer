@@ -19,6 +19,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up 64-bit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+
       - name: Extract and validate Stage 3 source bundle
         shell: pwsh
         run: |
@@ -62,20 +68,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $source = Join-Path $env:RUNNER_TEMP 'ai-race-engineer-source'
           $patchDir = Join-Path $PWD 'build_overrides\patches'
+          $patcher = Join-Path $PWD '.github\scripts\apply_advanced_patches.py'
           if (-not (Test-Path $patchDir)) { throw 'Advanced source patch directory is missing.' }
-          $patches = Get-ChildItem -LiteralPath $patchDir -File -Filter '*.patch' | Sort-Object Name
-          if ($patches.Count -lt 6) { throw 'Expected six reviewed source patches.' }
-          Push-Location $source
-          try {
-            foreach ($patch in $patches) {
-              git apply --whitespace=nowarn $patch.FullName
-              if ($LASTEXITCODE -ne 0) { throw "Failed to apply source patch: $($patch.Name)" }
-              Write-Host "APPLIED_SOURCE_PATCH: $($patch.Name)"
-            }
-          }
-          finally {
-            Pop-Location
-          }
+          if (-not (Test-Path $patcher)) { throw 'Advanced source patch applier is missing.' }
+          python $patcher $source $patchDir
+          if ($LASTEXITCODE -ne 0) { throw 'Advanced source patch application failed.' }
 
           $overrides = Join-Path $PWD 'build_overrides'
           Get-ChildItem -LiteralPath $overrides -Recurse -File |
@@ -113,14 +110,6 @@ jobs:
           path: ${{ runner.temp }}/ai-race-engineer-source/**
           if-no-files-found: error
           retention-days: 3
-
-      - name: Set up 64-bit Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          architecture: 'x64'
-          cache: 'pip'
-          cache-dependency-path: requirements.txt
 
       - name: Install Python dependencies and PyInstaller
         shell: pwsh
