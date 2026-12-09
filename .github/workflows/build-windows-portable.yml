@@ -25,7 +25,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $bundle = Join-Path $PWD 'AI_Race_Engineer_Source_Bundle.zip'
           if (-not (Test-Path $bundle)) {
-            throw 'AI_Race_Engineer_Source_Bundle.zip is missing from the repository root. Upload the source bundle ZIP first.'
+            throw 'AI_Race_Engineer_Source_Bundle.zip is missing from the repository root.'
           }
           $source = Join-Path $env:RUNNER_TEMP 'ai-race-engineer-source'
           if (Test-Path $source) { Remove-Item $source -Recurse -Force }
@@ -46,6 +46,8 @@ jobs:
               throw "Source bundle is incomplete. Missing: $item"
             }
           }
+          Write-Host 'SOURCE_BUNDLE_EXTRACTED_AND_VALIDATED'
+
       - name: Upload pristine source bundle for patch baseline
         uses: actions/upload-artifact@v4
         with:
@@ -54,7 +56,11 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-          # Apply source patches to the extracted project before overlaying new modules.
+      - name: Apply advanced source patches and overlays
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'ai-race-engineer-source'
           $patchDir = Join-Path $PWD 'build_overrides\patches'
           if (-not (Test-Path $patchDir)) { throw 'Advanced source patch directory is missing.' }
           $patches = Get-ChildItem -LiteralPath $patchDir -File -Filter '*.patch' | Sort-Object Name
@@ -71,12 +77,11 @@ jobs:
             Pop-Location
           }
 
-          # Overlay new modules, regression tests, config and packaging files.
           $overrides = Join-Path $PWD 'build_overrides'
           Get-ChildItem -LiteralPath $overrides -Recurse -File |
             Where-Object { $_.Extension -ne '.patch' } |
             ForEach-Object {
-              $relative = $_.FullName.Substring($overrides.Length).TrimStart('\', '/')
+              $relative = $_.FullName.Substring($overrides.Length).TrimStart([char[]]@('\', '/'))
               $destination = Join-Path $source $relative
               New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
               Copy-Item $_.FullName $destination -Force
@@ -99,7 +104,7 @@ jobs:
             }
           }
           Copy-Item (Join-Path $source '*') $PWD -Recurse -Force
-          Write-Host 'STAGE3_SOURCE_EXTRACTED_PATCHED_AND_ADVANCED_FEATURES_OVERLAID'
+          Write-Host 'ADVANCED_SOURCE_PATCHES_AND_OVERLAYS_APPLIED'
 
       - name: Upload extracted source for inspection
         uses: actions/upload-artifact@v4
