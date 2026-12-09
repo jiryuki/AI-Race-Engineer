@@ -3,8 +3,6 @@
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
-# Resolve the project root robustly whether PyInstaller supplies the spec
-# directory or a different working directory through SPECPATH.
 _spec_dir = Path(SPECPATH).resolve()
 _candidates = [Path.cwd(), _spec_dir, _spec_dir.parent, _spec_dir.parent.parent]
 ROOT = next((candidate for candidate in _candidates if (candidate / 'main.py').is_file()), None)
@@ -17,10 +15,12 @@ hiddenimports = [
     'pynput.mouse._win32',
     'pygame',
     'sounddevice',
+    'pystray._win32',
+    'PIL',
 ]
 datas = []
 binaries = []
-for package in ('pygame', '_sounddevice_data', 'pyttsx3', 'pynput'):
+for package in ('pygame', '_sounddevice_data', 'pyttsx3', 'pynput', 'pystray', 'PIL'):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     datas += pkg_datas
     binaries += pkg_binaries
