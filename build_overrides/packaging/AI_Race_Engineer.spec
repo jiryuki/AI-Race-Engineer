@@ -20,7 +20,7 @@ hiddenimports = [
 ]
 datas = []
 binaries = []
-for package in ('pygame', 'sounddevice', 'pyttsx3', 'pynput'):
+for package in ('pygame', '_sounddevice_data', 'pyttsx3', 'pynput'):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     datas += pkg_datas
     binaries += pkg_binaries
