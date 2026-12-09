@@ -45,8 +45,15 @@ jobs:
               throw "Source bundle is incomplete. Missing: $item"
             }
           }
+          # Apply reviewed source fixes from the repository over the uploaded bundle.
+          $historyFix = Join-Path $PWD 'build_overrides\database\team_radio_history.py'
+          $historyTestFix = Join-Path $PWD 'build_overrides\tests\test_team_radio_history.py'
+          if (-not (Test-Path $historyFix)) { throw 'Missing reviewed Team Radio SQLite fix.' }
+          if (-not (Test-Path $historyTestFix)) { throw 'Missing Team Radio Windows regression test.' }
+          Copy-Item $historyFix (Join-Path $source 'database\team_radio_history.py') -Force
+          Copy-Item $historyTestFix (Join-Path $source 'tests\test_team_radio_history.py') -Force
           Copy-Item (Join-Path $source '*') $PWD -Recurse -Force
-          Write-Host 'STAGE3_SOURCE_EXTRACTED_AND_VALIDATED'
+          Write-Host 'STAGE3_SOURCE_EXTRACTED_VALIDATED_AND_PATCHED'
 
       - name: Upload extracted source for inspection
         uses: actions/upload-artifact@v4
