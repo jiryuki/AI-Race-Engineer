@@ -1,0 +1,117 @@
+--- a/telemetry/session_engine.py
++++ b/telemetry/session_engine.py
+@@ -12,6 +12,7 @@
+ import uuid
+ from pathlib import Path
+ from typing import Any
++from engineer.driving_analysis import DrivingAnalysis
+ 
+ 
+ class TelemetrySessionEngine:
+@@ -29,6 +30,7 @@
+         self._completed_laps = []
+         self._best_lap = None
+         self._previous_lap = None
++        self._best_reference = {"rows": [], "distances": []}
+         self._latest = None
+         self._closed = False
+         self._db.execute(
+@@ -151,6 +153,7 @@
+         if is_best:
+             self._best_lap = dict(summary)
+             self._best_samples = [dict(row) for row in samples]
++            self._best_reference = DrivingAnalysis.prepare_reference(self._best_samples)
+         if len(self._completed_laps) > 200:
+             self._completed_laps = self._completed_laps[-200:]
+ 
+@@ -201,6 +204,11 @@
+             )
+             if reference_elapsed is not None:
+                 delta = current["elapsed_s"] - reference_elapsed
++        reference_comparison = None
++        if self._current_samples and self._best_reference["rows"]:
++            reference_comparison = DrivingAnalysis.compare_at_distance(
++                self._current_samples[-1], self._best_reference
++            )
+         return {
+             "session_id": self.session_id, "current_lap": self._current_lap,
+             "current_lap_samples": len(self._current_samples),
+@@ -209,6 +217,7 @@
+             "best_lap": best_lap,
+             "previous_lap": dict(self._previous_lap) if self._previous_lap else None,
+             "lap_delta_s": delta, "latest": latest,
++            "reference_comparison": reference_comparison,
+         }
+ 
+     def snapshot(self):
+@@ -282,6 +291,7 @@
+             best_samples = [dict(row) for row in getattr(self, "_best_samples", [])]
+             current_samples = [dict(row) for row in self._current_samples]
+             current = self._snapshot_locked()
++        driving_analysis = DrivingAnalysis.analyze(current_samples, best_samples, current_snapshot=current)
+         return {
+             "session_id": self.session_id, "completed_laps": laps,
+             "best_lap": best, "previous_lap": previous,
+@@ -295,6 +305,7 @@
+             ],
+             "current": current,
++            "driving_analysis": driving_analysis,
+             "limitations": [
+                 "Braking zones are inferred from brake input and are not official track-corner labels.",
+                 "Racing-line comparison requires valid world-position samples from both laps.",
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -622,6 +622,8 @@
+         session = self.telemetry_session.snapshot()
+         best = session.get("best_lap") or {}
+         previous = session.get("previous_lap") or {}
++        session_report = self.telemetry_session.report()
++        driving_analysis = session_report.get("driving_analysis") or {}
+         throttle = data.get("throttle")
+         brake = data.get("brake")
+         steering = data.get("steering")
+@@ -629,12 +631,19 @@
+         if throttle is not None and brake is not None and steering is not None:
+             driving_summary = (
+                 f"Current inputs: throttle {throttle * 100:.0f} percent, "
+                 f"brake {brake * 100:.0f} percent, steering {steering:+.2f}. "
+                 "Complete a reference lap for a meaningful comparison."
+             )
++        if driving_analysis.get("available"):
++            driving_summary = {
++                "English": driving_analysis.get("summary_en"),
++                "Indonesian": driving_analysis.get("summary_id"),
++            }
+         return {
+@@ -650,6 +659,7 @@
+             "lap_distance_m": data.get("lap_distance_m"),
+             "has_reference_lap": bool(best),
+             "driving_summary": driving_summary,
++            "driving_analysis": driving_analysis,
+         }
+@@ -855,6 +865,19 @@
+                     f"Peak brake {zone['peak_brake'] * 100:.0f}% | "
+                     f"Entry {zone['entry_speed_kmh']:.0f} km/h | "
+                     f"Minimum {zone['min_speed_kmh']:.0f} km/h | Throttle pickup unavailable\n"
+                 )
++        analysis = report.get("driving_analysis") or {}
++        output.insert("end", "\nDRIVING COMPARISON AGAINST BEST LAP\n")
++        if not analysis.get("available"):
++            output.insert("end", "A completed reference lap and overlapping current-lap samples are required.\n")
++        else:
++            metrics = analysis.get("metrics") or {}
++            speed_delta = metrics.get("average_speed_delta_kmh")
++            throttle_delta = metrics.get("average_throttle_delta")
++            steering_delta = metrics.get("average_absolute_steering_delta")
++            output.insert("end", f"Compared samples: {analysis.get('points_compared', 0)}\n")
++            if speed_delta is not None:
++                output.insert("end", f"Average speed difference: {speed_delta:+.1f} km/h\n")
++            if throttle_delta is not None:
++                output.insert("end", f"Average throttle difference: {throttle_delta * 100:+.0f} percentage points\n")
++            if steering_delta is not None:
++                output.insert("end", f"Mean absolute steering difference: {steering_delta:.2f}\n")
++            for item in (analysis.get("recommendations") or [])[:4]:
++                output.insert("end", f"• {item.get('en', '')}\n")
+         output.insert("end", "\nLimitations:\n")
+         for item in report.get("limitations", []):
+             output.insert("end", f"• {item}\n")
