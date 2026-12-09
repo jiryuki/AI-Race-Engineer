@@ -46,6 +46,14 @@ jobs:
               throw "Source bundle is incomplete. Missing: $item"
             }
           }
+      - name: Upload pristine source bundle for patch baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI_Race_Engineer_PrePatch_Source_Debug
+          path: ${{ runner.temp }}/ai-race-engineer-source/**
+          if-no-files-found: error
+          retention-days: 3
+
           # Apply source patches to the extracted project before overlaying new modules.
           $patchDir = Join-Path $PWD 'build_overrides\patches'
           if (-not (Test-Path $patchDir)) { throw 'Advanced source patch directory is missing.' }
