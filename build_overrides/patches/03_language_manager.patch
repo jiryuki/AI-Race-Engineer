@@ -1,0 +1,23 @@
+--- a/voice/language_manager.py
++++ b/voice/language_manager.py
+@@ -23,12 +23,19 @@
+             " bagaimana ", " berapa ", " apakah ", " kondisi ", " ban ",
+             " bahan bakar ", " cuaca ", " strategi ", " sekarang ",
+             " saya ", " kamu ", " tolong ", " ulangi ", " komunikasi ",
+-            " terdengar ", " terhubung ", " berapa ", " posisi ",
++            " terdengar ", " terhubung ", " posisi ", " rem ", " pengereman ",
++            " gas ", " putaran ", " kecepatan ", " lap ", " waktu ",
++            " sisa ", " berapa ", " apa ", " kenapa ", " dimana ",
++            " masih ", " sudah ", " kita ", " kamu ", " mobil ",
++            " tikungan ", " lintasan ", " terbaik ", " terakhir ",
+         }
+         en_words = {
+             " how ", " what ", " where ", " are ", " can ", " should ",
+             " tyres ", " tires ", " fuel ", " weather ", " strategy ",
+             " radio ", " check ", " repeat ", " status ", " connected ",
++            " speed ", " lap ", " time ", " how ", " much ", " tyre ",
++            " tire ", " brake ", " braking ", " throttle ", " steering ",
++            " position ", " best ", " last ", " corner ", " track ",
+         }
+         id_score = sum(word in clean for word in id_words)
+         en_score = sum(word in clean for word in en_words)
