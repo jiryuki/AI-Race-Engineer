@@ -1,0 +1,28 @@
+--- a/voice/voice_runtime.py
++++ b/voice/voice_runtime.py
+@@ -360,6 +360,26 @@
+             volume=self.settings.get("tts_volume", 1.0),
+         )
+ 
++    def speak_coaching(self, message):
++        """Queue a concise coaching cue without interrupting an active radio exchange."""
++        message = str(message or "").strip()
++        if not message:
++            return False
++        with self._lock:
++            if (self._stopping or not self.settings.get("voice_assistant_enabled", True)
++                    or self._recording or self._processing or self._tts_busy):
++                return False
++        self._last_response = message
++        self.on_response(message)
++        self.on_info("LIVE COACH: " + message)
++        self.tts.speak(
++            message,
++            voice_id=self.settings.get("tts_voice_id") or None,
++            rate=self.settings.get("tts_rate", 185),
++            volume=self.settings.get("tts_volume", 1.0),
++        )
++        return True
++
+     def stop_speaking(self):
+         self.tts.stop_speaking()
