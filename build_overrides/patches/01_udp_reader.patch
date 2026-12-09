@@ -1,0 +1,50 @@
+--- a/telemetry/udp_reader.py
++++ b/telemetry/udp_reader.py
+@@ -10,13 +10,14 @@
+ class UDPReader:
+     """Receives UDP datagrams and records raw packets; it does not decode telemetry."""
+ 
+-    def __init__(self, host, port, capture_enabled=True, capture_directory="captures"):
++    def __init__(self, host, port, capture_enabled=True, capture_directory="captures", on_packet=None):
+         self.host = str(host)
+         self.port = int(port)
+         if not 1 <= self.port <= 65535:
+             raise ValueError("UDP port must be between 1 and 65535.")
+         self.capture_enabled = bool(capture_enabled)
+         self.capture_directory = Path(capture_directory)
++        self.on_packet = on_packet or (lambda _payload, _address, _received_at: None)
+         self._lock = threading.Lock()
+         self._stop_event = threading.Event()
+         self._thread = None
+@@ -26,7 +27,7 @@
+         self._stats = {
+             "status": "STOPPED", "error": "", "total_packets": 0,
+             "total_bytes": 0, "last_packet_at": None, "last_packet_size": None,
+-            "last_source": None, "last_payload": None,
++            "last_source": None, "last_payload": None, "callback_error": "",
+             "packet_sizes": Counter(), "capture_path": None,
+         }
+ 
+@@ -38,7 +39,7 @@
+             self._stats.update({
+                 "status": "STARTING", "error": "", "total_packets": 0,
+                 "total_bytes": 0, "last_packet_at": None, "last_packet_size": None,
+-                "last_source": None, "last_payload": None,
++                "last_source": None, "last_payload": None, "callback_error": "",
+             "packet_sizes": Counter(), "capture_path": None,
+             })
+         self._started_at = time.monotonic()
+@@ -88,6 +89,13 @@
+                     self._capture_file.write(payload)
+                     self._capture_file.flush()
+ 
++                # Analysis callbacks must never be allowed to kill the UDP reader.
++                try:
++                    self.on_packet(payload, address, time.time())
++                except Exception as exc:
++                    with self._lock:
++                        self._stats["callback_error"] = str(exc)
++
+         except OSError as exc:
+             with self._lock:
+                 self._stats["status"] = "ERROR"
