@@ -5,6 +5,7 @@ on:
     paths:
       - 'AI_Race_Engineer_Source_Bundle.zip'
       - '.github/workflows/build-windows-portable.yml'
+      - 'build_overrides/**'
   workflow_dispatch:
 
 permissions:
@@ -45,18 +46,52 @@ jobs:
               throw "Source bundle is incomplete. Missing: $item"
             }
           }
-          # Apply reviewed source fixes from the repository over the uploaded bundle.
-          $historyFix = Join-Path $PWD 'build_overrides\database\team_radio_history.py'
-          $historyTestFix = Join-Path $PWD 'build_overrides\tests\test_team_radio_history.py'
-          $specFix = Join-Path $PWD 'build_overrides\packaging\AI_Race_Engineer.spec'
-          if (-not (Test-Path $historyFix)) { throw 'Missing reviewed Team Radio SQLite fix.' }
-          if (-not (Test-Path $historyTestFix)) { throw 'Missing Team Radio Windows regression test.' }
-          if (-not (Test-Path $specFix)) { throw 'Missing PyInstaller project-root fix.' }
-          Copy-Item $historyFix (Join-Path $source 'database\team_radio_history.py') -Force
-          Copy-Item $historyTestFix (Join-Path $source 'tests\test_team_radio_history.py') -Force
-          Copy-Item $specFix (Join-Path $source 'packaging\AI_Race_Engineer.spec') -Force
+          # Apply source patches to the extracted project before overlaying new modules.
+          $patchDir = Join-Path $PWD 'build_overrides\patches'
+          if (-not (Test-Path $patchDir)) { throw 'Advanced source patch directory is missing.' }
+          $patches = Get-ChildItem -LiteralPath $patchDir -File -Filter '*.patch' | Sort-Object Name
+          if ($patches.Count -lt 6) { throw 'Expected six reviewed source patches.' }
+          Push-Location $source
+          try {
+            foreach ($patch in $patches) {
+              git apply --whitespace=nowarn $patch.FullName
+              if ($LASTEXITCODE -ne 0) { throw "Failed to apply source patch: $($patch.Name)" }
+              Write-Host "APPLIED_SOURCE_PATCH: $($patch.Name)"
+            }
+          }
+          finally {
+            Pop-Location
+          }
+
+          # Overlay new modules, regression tests, config and packaging files.
+          $overrides = Join-Path $PWD 'build_overrides'
+          Get-ChildItem -LiteralPath $overrides -Recurse -File |
+            Where-Object { $_.Extension -ne '.patch' } |
+            ForEach-Object {
+              $relative = $_.FullName.Substring($overrides.Length).TrimStart('\', '/')
+              $destination = Join-Path $source $relative
+              New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+              Copy-Item $_.FullName $destination -Force
+            }
+
+          $requiredAdvanced = @(
+            'telemetry\session_engine.py',
+            'engineer\live_coach.py',
+            'engineer\local_command_handler.py',
+            'tests\test_telemetry_session_engine.py',
+            'tests\test_udp_reader_callback.py',
+            'tests\test_voice_coaching_runtime.py',
+            'tests\test_system_tray.py',
+            'packaging\AI_Race_Engineer.spec',
+            'config.json'
+          )
+          foreach ($item in $requiredAdvanced) {
+            if (-not (Test-Path (Join-Path $source $item))) {
+              throw "Advanced source overlay is incomplete. Missing: $item"
+            }
+          }
           Copy-Item (Join-Path $source '*') $PWD -Recurse -Force
-          Write-Host 'STAGE3_SOURCE_EXTRACTED_VALIDATED_AND_PATCHED'
+          Write-Host 'STAGE3_SOURCE_EXTRACTED_PATCHED_AND_ADVANCED_FEATURES_OVERLAID'
 
       - name: Upload extracted source for inspection
         uses: actions/upload-artifact@v4
@@ -80,7 +115,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
-          python -c "import tkinter, pygame, sounddevice, pyttsx3, pynput; print('PYTHON_DEPENDENCIES_OK')"
+          python -c "import tkinter, pygame, sounddevice, pyttsx3, pynput, pystray, PIL; print('PYTHON_DEPENDENCIES_OK')"
+          python -c "import dashboard.app; from telemetry.session_engine import TelemetrySessionEngine; from engineer.live_coach import LiveCoach; print('ADVANCED_MODULE_IMPORTS_OK')"
 
       - name: Run automated tests
         shell: pwsh
