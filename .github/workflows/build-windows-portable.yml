@@ -1,0 +1,168 @@
+name: Build AI Race Engineer Windows Portable
+
+on:
+  push:
+    paths:
+      - 'AI_Race_Engineer_Source_Bundle.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract and validate Stage 3 source bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $PWD 'AI_Race_Engineer_Source_Bundle.zip'
+          if (-not (Test-Path $bundle)) {
+            throw 'AI_Race_Engineer_Source_Bundle.zip is missing from the repository root. Upload the source bundle ZIP first.'
+          }
+          $source = Join-Path $env:RUNNER_TEMP 'ai-race-engineer-source'
+          if (Test-Path $source) { Remove-Item $source -Recurse -Force }
+          Expand-Archive -LiteralPath $bundle -DestinationPath $source -Force
+          $required = @(
+            'main.py',
+            'config.json',
+            'requirements.txt',
+            'packaging\AI_Race_Engineer.spec',
+            'dashboard\paths.py',
+            'telemetry\udp_reader.py',
+            'telemetry\f1_2014_decoder.py',
+            'telemetry\config_inspector.py',
+            'tests'
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path (Join-Path $source $item))) {
+              throw "Source bundle is incomplete. Missing: $item"
+            }
+          }
+          Copy-Item (Join-Path $source '*') $PWD -Recurse -Force
+          Write-Host 'STAGE3_SOURCE_EXTRACTED_AND_VALIDATED'
+
+      - name: Set up 64-bit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies and PyInstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          python -c "import tkinter, pygame, sounddevice, pyttsx3, pynput; print('PYTHON_DEPENDENCIES_OK')"
+
+      - name: Run automated tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw 'Automated test suite failed.' }
+
+      - name: Build Whisper.cpp for Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:RUNNER_TEMP 'whisper.cpp'
+          $build = Join-Path $src 'build'
+          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp.git $src
+          if ($LASTEXITCODE -ne 0) { throw 'Whisper.cpp source download failed.' }
+          cmake -S $src -B $build -A x64 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DGGML_NATIVE=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
+          cmake --build $build --config Release --target whisper-cli --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Whisper.cpp build failed.' }
+          $cli = Get-ChildItem $build -Recurse -File -Filter 'whisper-cli.exe' | Select-Object -First 1
+          if (-not $cli) { throw 'whisper-cli.exe was not produced.' }
+          $target = Join-Path $PWD 'tools\whisper.cpp'
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          Copy-Item $cli.FullName (Join-Path $target 'whisper-cli.exe') -Force
+          Get-ChildItem $cli.DirectoryName -File -Filter '*.dll' | Copy-Item -Destination $target -Force
+          New-Item -ItemType Directory -Force -Path 'licenses' | Out-Null
+          Copy-Item (Join-Path $src 'LICENSE') (Join-Path $PWD 'licenses\whisper.cpp-LICENSE') -Force
+          & (Join-Path $target 'whisper-cli.exe') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Whisper CLI self-check failed.' }
+          Write-Host 'WHISPER_CPP_WINDOWS_X64_OK'
+
+      - name: Download and verify multilingual tiny model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path models | Out-Null
+          $model = Join-Path $PWD 'models\ggml-tiny.bin'
+          Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin' -OutFile $model
+          $actual = (Get-FileHash $model -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
+          if ($actual -ne $expected) { throw "Whisper model SHA256 mismatch. Actual: $actual" }
+          Write-Host "WHISPER_MODEL_SHA256_OK: $actual"
+
+      - name: Smoke-test Whisper model on CPU
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          import wave
+          with wave.open('packaging_smoke_silence.wav', 'wb') as wav:
+              wav.setnchannels(1)
+              wav.setsampwidth(2)
+              wav.setframerate(16000)
+              wav.writeframes(b'\x00\x00' * 16000)
+          '@ | python -
+          $cli = Join-Path $PWD 'tools\whisper.cpp\whisper-cli.exe'
+          & $cli -m 'models\ggml-tiny.bin' -f 'packaging_smoke_silence.wav' -nt -t 2
+          if ($LASTEXITCODE -ne 0) { throw 'Whisper model smoke test failed.' }
+          Remove-Item 'packaging_smoke_silence.wav' -Force -ErrorAction SilentlyContinue
+
+      - name: Build portable desktop application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m PyInstaller --clean --noconfirm packaging\AI_Race_Engineer.spec
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
+          $release = Join-Path $PWD 'dist\AI_Race_Engineer'
+          if (-not (Test-Path (Join-Path $release 'AI_Race_Engineer.exe'))) {
+            throw 'Portable EXE was not produced.'
+          }
+          New-Item -ItemType Directory -Force -Path (Join-Path $release 'models') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $release 'tools\whisper.cpp') | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $release 'licenses') | Out-Null
+          Copy-Item 'models\*' (Join-Path $release 'models') -Force
+          Copy-Item 'tools\whisper.cpp\*' (Join-Path $release 'tools\whisper.cpp') -Force
+          Copy-Item 'config.json' (Join-Path $release 'config.json') -Force
+          Copy-Item 'START_AI_RACE_ENGINEER.bat' (Join-Path $release 'START_AI_RACE_ENGINEER.bat') -Force
+          Copy-Item 'PORTABLE_README_TEMPLATE.txt' (Join-Path $release 'README.txt') -Force
+          Copy-Item 'licenses\whisper.cpp-LICENSE' (Join-Path $release 'licenses\whisper.cpp-LICENSE') -Force
+          Copy-Item 'licenses\THIRD_PARTY_NOTICES_TEMPLATE.txt' (Join-Path $release 'licenses\THIRD_PARTY_NOTICES.txt') -Force
+          foreach ($runtimeFolder in @('logs','captures','database')) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $release $runtimeFolder) | Out-Null
+          }
+          $zip = Join-Path $PWD 'AI_Race_Engineer_F1_2014_Portable_Full.zip'
+          Remove-Item $zip -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path (Join-Path $release '*') -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Format-List Name,Length,FullName
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI_Race_Engineer_F1_2014_Portable_Full
+          path: AI_Race_Engineer_F1_2014_Portable_Full.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unpacked portable folder for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI_Race_Engineer_Portable_Folder
+          path: dist/AI_Race_Engineer/**
+          if-no-files-found: error
+          retention-days: 14
