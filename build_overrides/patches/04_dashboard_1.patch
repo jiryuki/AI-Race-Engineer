@@ -1,0 +1,42 @@
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -1,6 +1,7 @@
+ import json
+ import os
+ import tempfile
++import threading
+ from copy import deepcopy
+ import tkinter as tk
+ from tkinter import filedialog, messagebox, ttk
+@@ -9,6 +10,8 @@
+ from telemetry.config_inspector import default_game_config_path, inspect_game_config
+ from telemetry.udp_reader import UDPReader
+ from telemetry.f1_2014_decoder import try_decode_f1_2014_packet
++from telemetry.session_engine import TelemetrySessionEngine
++from engineer.live_coach import LiveCoach
+ from voice.voice_runtime import VoiceRuntime
+ from dashboard.voice_settings import VoiceSettingsWindow
+ from dashboard.paths import get_application_dir
+@@ -36,6 +39,8 @@
+         "whisper_model": "models/ggml-tiny.bin",
+         "asr_threads": 2, "asr_timeout": 45,
+         "tts_voice_id": "", "tts_rate": 185, "tts_volume": 1.0,
++        "auto_start_telemetry": True, "background_mode_enabled": True,
++        "live_coaching_enabled": True, "telemetry_recording_enabled": True,
+     }
+     try:
+         defaults.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+@@ -75,7 +80,12 @@
+         self._voice_settings_window = None
+         self._pending_driver_text = ""
+         self.radio_history = TeamRadioHistory(PROJECT_DIR / "database" / "team_radio_history.db")
+-        root.title("AI Race Engineer | Alex — F1 2014 Telemetry Monitor")
++        self.telemetry_session = TelemetrySessionEngine(PROJECT_DIR / "database" / "telemetry_sessions.db")
++        self.live_coach = LiveCoach(on_message=self._live_coach_message, cooldown_seconds=20.0)
++        self._tray_icon = None
++        self._tray_thread = None
++        self._voice_state_current = "READY"
++        root.title("AI Race Engineer | Alex — F1 2014 Race Engineer")
+         root.geometry("1120x790")
+         root.minsize(980, 700)
+         root.configure(bg=self.BG)
