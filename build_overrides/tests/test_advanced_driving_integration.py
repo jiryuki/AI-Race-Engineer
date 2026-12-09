@@ -30,6 +30,14 @@ class AdvancedDrivingIntegrationTests(unittest.TestCase):
         })
         self.assertIn("Brake input is 35 percentage points higher", message)
 
+    def test_live_coach_returns_indonesian_when_requested(self):
+        coach = LiveCoach(lambda _message: None, cooldown_seconds=5)
+        message = coach.evaluate(
+            {"lap_delta_s": 0.8},
+            language_mode="Indonesian",
+        )
+        self.assertIn("Kita tertinggal", message)
+
     def test_live_coach_ignores_unavailable_comparison(self):
         coach = LiveCoach(lambda _message: None, cooldown_seconds=5)
         self.assertIsNone(coach.evaluate({"reference_comparison": None, "lap_delta_s": None}))
