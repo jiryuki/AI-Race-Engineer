@@ -1,0 +1,292 @@
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -585,6 +621,19 @@
+                 "position": None, "current_lap_time_s": None,
+             }
+         data = self.latest_decoded or {}
++        session = self.telemetry_session.snapshot()
++        best = session.get("best_lap") or {}
++        previous = session.get("previous_lap") or {}
++        throttle = data.get("throttle")
++        brake = data.get("brake")
++        steering = data.get("steering")
++        driving_summary = None
++        if throttle is not None and brake is not None and steering is not None:
++            driving_summary = (
++                f"Current inputs: throttle {throttle * 100:.0f} percent, "
++                f"brake {brake * 100:.0f} percent, steering {steering:+.2f}. "
++                "Complete a reference lap for a meaningful comparison."
++            )
+         return {
+             "telemetry_connected": True,
+             "speed_kmh": data.get("speed_kmh"),
+@@ -594,6 +643,15 @@
+             "total_laps": data.get("total_laps"),
+             "position": data.get("car_position"),
+             "current_lap_time_s": data.get("current_lap_time_s"),
++            "last_lap_time_s": data.get("last_lap_time_s") or previous.get("lap_time_s"),
++            "best_lap_time_s": best.get("lap_time_s"),
++            "lap_delta_s": session.get("lap_delta_s"),
++            "throttle": throttle,
++            "brake": brake,
++            "steering": steering,
++            "lap_distance_m": data.get("lap_distance_m"),
++            "has_reference_lap": bool(best),
++            "driving_summary": driving_summary,
+         }
+ 
+     def _ui_after(self, callback, *args, **kwargs):
+@@ -605,6 +663,7 @@
+             pass
+ 
+     def _voice_state(self, state):
++        self._voice_state_current = str(state)
+         def update():
+             colors = {
+                 "READY": self.GREEN, "LISTENING": self.RED, "PROCESSING": self.AMBER,
+@@ -701,12 +760,247 @@
+     def _stop_alex(self):
+         self.voice_runtime.stop_speaking()
+ 
++    def _show_session_analysis(self):
++        report = self.telemetry_session.report()
++        window = tk.Toplevel(self.root)
++        window.title("Alex — Session Analysis")
++        window.geometry("900x720")
++        window.configure(bg=self.BG)
++        tk.Label(window, text="SESSION ANALYSIS / LAP PERFORMANCE", bg="#11161d",
++                 fg=self.RED, font=("Segoe UI", 12, "bold"), padx=14, pady=10).pack(fill="x")
++
++        summary = tk.Frame(window, bg=self.PANEL)
++        summary.pack(fill="x", padx=12, pady=10)
++        best = report.get("best_lap") or {}
++        previous = report.get("previous_lap") or {}
++        current = report.get("current") or {}
++        best_text = self._format_laptime(best.get("lap_time_s")) if best else "—"
++        previous_text = self._format_laptime(previous.get("lap_time_s")) if previous else "—"
++        delta = current.get("lap_delta_s")
++        delta_text = f"{delta:+.2f} s" if delta is not None else "—"
++        tk.Label(summary,
++                 text=(f"Completed laps: {len(report.get('completed_laps', []))}    "
++                       f"Best lap: {best_text}    Previous lap: {previous_text}    "
++                       f"Live delta vs best: {delta_text}"),
++                 bg=self.PANEL, fg=self.TEXT, font=("Segoe UI", 10, "bold"),
++                 padx=12, pady=12).pack(anchor="w")
++
++        map_frame = tk.Frame(window, bg=self.PANEL)
++        map_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
++        tk.Label(map_frame, text="RACING LINE / WORLD POSITION X-Z",
++                 bg=self.PANEL, fg=self.TEXT, font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=10, pady=6)
++        canvas = tk.Canvas(map_frame, height=280, bg="#0d1218", highlightthickness=0)
++        canvas.pack(fill="both", expand=True, padx=8, pady=8)
++
++        reference = report.get("best_racing_line") or []
++        current_line = report.get("current_racing_line") or []
++        if len(reference) >= 2:
++            points = [(row["x"], row["z"]) for row in reference]
++            if len(current_line) >= 2:
++                points += [(row["x"], row["z"]) for row in current_line]
++            xs = [point[0] for point in points]
++            zs = [point[1] for point in points]
++            min_x, max_x = min(xs), max(xs)
++            min_z, max_z = min(zs), max(zs)
++            span_x = max(1.0, max_x - min_x)
++            span_z = max(1.0, max_z - min_z)
++            width = max(1, canvas.winfo_width())
++            height = max(1, canvas.winfo_height())
++            def xy(point):
++                x = 14 + (point[0] - min_x) / span_x * max(1, width - 28)
++                y = height - 14 - (point[1] - min_z) / span_z * max(1, height - 28)
++                return (x, y)
++            canvas.update_idletasks()
++            width = max(1, canvas.winfo_width())
++            height = max(1, canvas.winfo_height())
++            for line, color, dash in ((reference, "#8b98a8", ()), (current_line, "#e32636", (4, 2))):
++                draw_points = [coordinate for coordinate in (xy((row["x"], row["z"])) for row in line)]
++                if len(draw_points) >= 2:
++                    flattened = [value for point in draw_points for value in point]
++                    canvas.create_line(*flattened, fill=color, width=2, dash=dash, smooth=False)
++            canvas.create_text(12, 12, anchor="nw", fill="#8b98a8", text="Best lap reference")
++            if len(current_line) >= 2:
++                canvas.create_text(12, 30, anchor="nw", fill="#e32636", text="Current lap")
++            else:
++                canvas.create_text(12, 30, anchor="nw", fill="#9aa4b2",
++                                   text="Current lap line appears after valid world-position samples arrive.")
++        else:
++            canvas.create_text(20, 20, anchor="nw", fill=self.AMBER,
++                               text="Racing line unavailable: the decoder has not recorded enough world-position samples.")
++
++        lower = tk.Frame(window, bg=self.BG)
++        lower.pack(fill="both", expand=True, padx=12, pady=(0, 8))
++        tk.Label(lower, text="BRAKING ZONES INFERRED FROM DRIVER INPUT",
++                 bg=self.BG, fg=self.TEXT, font=("Segoe UI", 9, "bold")).pack(anchor="w")
++        output = tk.Text(lower, height=8, bg=self.PANEL, fg=self.TEXT,
++                         insertbackground=self.TEXT, relief="flat", font=("Consolas", 9),
++                         wrap="word", padx=10, pady=8)
++        output.pack(fill="both", expand=True, pady=(5, 6))
++        zones = report.get("braking_zones") or []
++        if not zones:
++            output.insert("end", "No completed best lap with usable brake samples is available yet.\n")
++        else:
++            for index, zone in enumerate(zones, 1):
++                pickup = zone.get("throttle_pickup_m")
++                output.insert(
++                    "end",
++                    f"Zone {index}: {zone['start_m']:.0f}-{zone['end_m']:.0f} m | "
++                    f"Peak brake {zone['peak_brake'] * 100:.0f}% | "
++                    f"Entry {zone['entry_speed_kmh']:.0f} km/h | "
++                    f"Minimum {zone['min_speed_kmh']:.0f} km/h | "
++                    f"Throttle pickup {pickup:.0f} m\n" if pickup is not None else
++                    f"Zone {index}: {zone['start_m']:.0f}-{zone['end_m']:.0f} m | "
++                    f"Peak brake {zone['peak_brake'] * 100:.0f}% | "
++                    f"Entry {zone['entry_speed_kmh']:.0f} km/h | "
++                    f"Minimum {zone['min_speed_kmh']:.0f} km/h | Throttle pickup unavailable\n"
++                )
++        output.insert("end", "\nLimitations:\n")
++        for item in report.get("limitations", []):
++            output.insert("end", f"• {item}\n")
++        output.configure(state="disabled")
++
++        controls = tk.Frame(window, bg=self.BG)
++        controls.pack(fill="x", padx=12, pady=(0, 12))
++        tk.Button(controls, text="EXPORT LAP SUMMARY CSV",
++                  command=lambda: self._export_session_csv(),
++                  bg=self.PANEL, fg=self.TEXT, relief="flat", padx=10, pady=6).pack(side="left")
++        tk.Button(controls, text="CLOSE", command=window.destroy,
++                  bg=self.PANEL, fg=self.TEXT, relief="flat", padx=10, pady=6).pack(side="right")
++
++    def _export_session_csv(self):
++        destination = filedialog.asksaveasfilename(
++            title="Export lap summary", defaultextension=".csv",
++            filetypes=(("CSV files", "*.csv"),),
++            initialfile="AI_Race_Engineer_Lap_Summary.csv",
++        )
++        if not destination:
++            return
++        try:
++            self.telemetry_session.export_csv(destination)
++            messagebox.showinfo("Session Analysis", f"Lap summary exported to:\n{destination}")
++        except OSError as exc:
++            messagebox.showerror("Export failed", str(exc))
++
++    def _start_tray_icon(self):
++        if self._tray_icon is not None:
++            return True
++        try:
++            import pystray
++            from PIL import Image, ImageDraw
++            image = Image.new("RGB", (64, 64), "#11161d")
++            draw = ImageDraw.Draw(image)
++            draw.rounded_rectangle((5, 5, 59, 59), radius=12, fill="#e32636")
++            draw.text((18, 14), "A", fill="white")
++            menu = pystray.Menu(
++                pystray.MenuItem("Open Dashboard", lambda icon, item: self._ui_after(self._show_dashboard), default=True),
++                pystray.MenuItem("Background Mode", self._tray_toggle_background,
++                                 checked=lambda item: bool(self.settings.get("background_mode_enabled", True))),
++                pystray.MenuItem("Voice Assistant", self._tray_toggle_voice,
++                                 checked=lambda item: bool(self.settings.get("voice_assistant_enabled", True))),
++                pystray.MenuItem("Live Coaching", self._tray_toggle_coaching,
++                                 checked=lambda item: bool(self.settings.get("live_coaching_enabled", True))),
++                pystray.MenuItem("Telemetry Listener", self._tray_toggle_telemetry,
++                                 checked=lambda item: self.reader is not None),
++                pystray.MenuItem(lambda item: f"Push-to-Talk: {self.settings.get('keyboard_binding', 'f9').upper()}"),
++                pystray.MenuItem(lambda item: f"Voice State: {self._voice_state_current}"),
++                pystray.MenuItem("Exit Application", lambda icon, item: self._ui_after(self._exit_application)),
++            )
++            self._tray_icon = pystray.Icon(
++                "AI_Race_Engineer", image, "AI Race Engineer — Alex", menu
++            )
++            self._tray_thread = threading.Thread(
++                target=self._tray_icon.run, name="AI-Race-Engineer-System-Tray", daemon=True
++            )
++            self._tray_thread.start()
++            return True
++        except Exception as exc:
++            self._voice_info(f"System Tray unavailable: {exc}")
++            self._tray_icon = None
++            return False
++
++    def _hide_to_tray(self):
++        if self._start_tray_icon():
++            try:
++                self.root.withdraw()
++            except tk.TclError:
++                pass
++        else:
++            self.root.iconify()
++
++    def _show_dashboard(self):
++        try:
++            self.root.deiconify()
++            self.root.state("normal")
++            self.root.lift()
++        except tk.TclError:
++            pass
++
++    def _on_minimize_event(self, _event=None):
++        try:
++            if self.root.state() == "iconic" and self.settings.get("background_mode_enabled", True):
++                self.root.after(150, self._hide_to_tray)
++        except tk.TclError:
++            pass
++
++    def _save_tray_setting(self, key, value):
++        self.settings[key] = bool(value)
++        try:
++            save_settings(self.settings)
++        except OSError as exc:
++            self._voice_error(f"Could not save {key}: {exc}")
++
++    def _tray_toggle_background(self, _icon=None, _item=None):
++        self.root.after(0, lambda: self._save_tray_setting(
++            "background_mode_enabled", not self.settings.get("background_mode_enabled", True)
++        ))
++
++    def _tray_toggle_voice(self, _icon=None, _item=None):
++        def toggle():
++            value = not self.settings.get("voice_assistant_enabled", True)
++            self._save_tray_setting("voice_assistant_enabled", value)
++            self.voice_runtime.apply_settings(self.settings)
++            self._voice_info("Voice assistant " + ("enabled" if value else "disabled"))
++        self.root.after(0, toggle)
++
++    def _tray_toggle_coaching(self, _icon=None, _item=None):
++        def toggle():
++            value = not self.settings.get("live_coaching_enabled", True)
++            self._save_tray_setting("live_coaching_enabled", value)
++            self._voice_info("Live coaching " + ("enabled" if value else "disabled"))
++        self.root.after(0, toggle)
++
++    def _tray_toggle_telemetry(self, _icon=None, _item=None):
++        def toggle():
++            if self.reader is None:
++                self._start_listener()
++            else:
++                self._stop_listener()
++        self.root.after(0, toggle)
++
+     def _on_close(self):
++        if self.settings.get("background_mode_enabled", True):
++            self._hide_to_tray()
++        else:
++            self._exit_application()
++
++    def _exit_application(self):
+         if self.reader:
+             self.reader.stop()
++            self.reader = None
+         if hasattr(self, "voice_runtime"):
+             self.voice_runtime.close()
+-        self.root.destroy()
++        if hasattr(self, "telemetry_session"):
++            self.telemetry_session.close()
++        if self._tray_icon is not None:
++            try:
++                self._tray_icon.stop()
++            except Exception:
++                pass
++            self._tray_icon = None
++        try:
++            self.root.destroy()
++        except tk.TclError:
++            pass
