@@ -1,0 +1,17 @@
+THIRD-PARTY NOTICES
+
+This portable build bundles the following components. Review upstream notices
+and the license files in this directory before redistribution.
+
+- whisper.cpp: upstream license is included as licenses/whisper.cpp-LICENSE.
+- pynput: keyboard/mouse input hooks.
+- pygame-ce: SDL controller/joystick support.
+- sounddevice and _sounddevice_data: microphone capture and bundled PortAudio.
+- pyttsx3: Windows SAPI5 text-to-speech integration.
+- pystray: Windows notification-area / System Tray integration.
+- Pillow: System Tray icon image support.
+- PyInstaller: executable packaging.
+
+Respect each component's license and the voice-model licenses. Windows SAPI5
+voices are provided by the Windows installation and are not redistributed
+with this application.
