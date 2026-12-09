@@ -149,8 +149,28 @@ jobs:
           python -m PyInstaller --clean --noconfirm packaging\AI_Race_Engineer.spec
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
           $release = Join-Path $PWD 'dist\AI_Race_Engineer'
-          if (-not (Test-Path (Join-Path $release 'AI_Race_Engineer.exe'))) {
+          $appExe = Join-Path $release 'AI_Race_Engineer.exe'
+          if (-not (Test-Path $appExe)) {
             throw 'Portable EXE was not produced.'
+          }
+          $portaudio = Get-ChildItem -Path $release -Recurse -File -Filter 'libportaudio64bit.dll' |
+            Select-Object -First 1
+          if (-not $portaudio) {
+            throw 'Portable build is missing the bundled PortAudio x64 DLL required for microphone capture.'
+          }
+          $appProcess = Start-Process -FilePath $appExe -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Seconds 5
+            $appProcess.Refresh()
+            if ($appProcess.HasExited) {
+              throw "AI Race Engineer exited during startup smoke test (exit code $($appProcess.ExitCode))."
+            }
+            Write-Host 'PORTABLE_APP_STARTUP_SMOKE_TEST_OK'
+          }
+          finally {
+            if ($appProcess -and -not $appProcess.HasExited) {
+              Stop-Process -Id $appProcess.Id -Force -ErrorAction SilentlyContinue
+            }
           }
           New-Item -ItemType Directory -Force -Path (Join-Path $release 'models') | Out-Null
           New-Item -ItemType Directory -Force -Path (Join-Path $release 'tools\whisper.cpp') | Out-Null
