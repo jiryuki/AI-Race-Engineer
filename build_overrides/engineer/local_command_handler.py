@@ -117,6 +117,39 @@ class LocalCommandHandler:
                 return lang, reply("Current lap time is not available yet.", "Waktu lap saat ini belum tersedia.")
             return lang, reply(f"Current lap time is {self._format_time(lap_time)}.",
                                f"Waktu lap saat ini {self._format_time(lap_time)}.")
+        analysis = context.get("driving_analysis") or {}
+        observations = analysis.get("recommendations") or []
+
+        if any(term in clean for term in ("brake point", "braking point", "braking analysis",
+                                          "titik pengereman", "analisis pengereman")):
+            items = [item for item in observations if item.get("kind") == "braking"]
+            if items:
+                return lang, " ".join(item.get("en" if lang == "English" else "id", "") for item in items[:2])
+            return lang, reply(
+                "There is not enough overlapping lap data to compare braking points yet.",
+                "Belum ada cukup data lap yang saling tumpang tindih untuk membandingkan titik pengereman."
+            )
+
+        if any(term in clean for term in ("throttle analysis", "throttle pickup", "analisis throttle",
+                                          "analisis gas", "waktu membuka gas")):
+            items = [item for item in observations if item.get("kind") == "throttle"]
+            if items:
+                return lang, " ".join(item.get("en" if lang == "English" else "id", "") for item in items[:2])
+            return lang, reply(
+                "There is not enough overlapping lap data to compare throttle application yet.",
+                "Belum ada cukup data lap yang saling tumpang tindih untuk membandingkan penggunaan throttle."
+            )
+
+        if any(term in clean for term in ("steering analysis", "analisis steering", "analisis kemudi",
+                                          "analisis setir")):
+            items = [item for item in observations if item.get("kind") == "steering"]
+            if items:
+                return lang, " ".join(item.get("en" if lang == "English" else "id", "") for item in items[:2])
+            return lang, reply(
+                "There is not enough overlapping lap data to compare steering input yet.",
+                "Belum ada cukup data lap yang saling tumpang tindih untuk membandingkan input kemudi."
+            )
+
         if any(term in clean for term in ("throttle", "accelerator", "gas", "pedal gas")):
             value = context.get("throttle")
             if value is None:
@@ -147,7 +180,16 @@ class LocalCommandHandler:
                 return lang, reply("Race position is not available yet.", "Posisi balapan belum tersedia.")
             return lang, reply(f"We are currently P{pos}.", f"Saat ini kita berada di posisi P{pos}.")
         if any(term in clean for term in ("racing line", "track map", "garis balap", "jalur balap")):
+            analysis = context.get("driving_analysis") or {}
+            metrics = analysis.get("metrics") or {}
+            offset = metrics.get("average_position_offset_m")
             has_reference = bool(context.get("has_reference_lap"))
+            if "comparison" in clean or "perbandingan" in clean:
+                if offset is not None:
+                    return lang, reply(
+                        f"Your recorded vehicle position averages {offset:.1f} metres from the reference position at matched lap distances.",
+                        f"Posisi kendaraan yang terekam rata-rata berjarak {offset:.1f} meter dari posisi referensi pada jarak lap yang sama."
+                    )
             return lang, reply(
                 "A completed best lap is available as a reference. Open Session Analysis to review the recorded line and braking zones."
                 if has_reference else "We need one completed lap before a racing-line reference can be created.",
@@ -158,6 +200,8 @@ class LocalCommandHandler:
                                           "what should i improve", "bagaimana cara saya mengemudi",
                                           "bagaimana mengemudi saya", "apa yang harus diperbaiki")):
             summary = context.get("driving_summary")
+            if isinstance(summary, dict):
+                summary = summary.get(lang) or summary.get("English") or summary.get("Indonesian")
             if summary:
                 return lang, summary
             if context.get("telemetry_connected"):

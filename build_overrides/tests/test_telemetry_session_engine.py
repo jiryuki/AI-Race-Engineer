@@ -31,7 +31,12 @@ class TelemetrySessionEngineTests(unittest.TestCase):
             engine.add_packet(packet(2, 0, 0, last=60, x=0, z=0), 161)
             self.assertEqual(engine.snapshot()["best_lap"]["lap_time_s"], 60)
             engine.add_packet(packet(2, 50, 31, x=50, z=0), 192)
-            self.assertAlmostEqual(engine.snapshot()["lap_delta_s"], 1.0, places=2)
+            snapshot = engine.snapshot()
+            self.assertAlmostEqual(snapshot["lap_delta_s"], 1.0, places=2)
+            self.assertIsNotNone(snapshot["reference_comparison"])
+            report = engine.report()
+            self.assertTrue(report["driving_analysis"]["available"])
+            self.assertGreaterEqual(report["driving_analysis"]["points_compared"], 2)
             engine.close()
 
     def test_braking_zones_are_inferred_from_brake_input(self):

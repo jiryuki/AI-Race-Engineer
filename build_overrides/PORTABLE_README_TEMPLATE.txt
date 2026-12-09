@@ -48,3 +48,33 @@ secara terpisah. Jangan menghapus folder _internal, models, tools, atau licenses
 
 Log, konfigurasi, riwayat radio, dan sesi telemetry disimpan di folder aplikasi.
 Simpan salinan config.json sebelum mengganti versi aplikasi.
+
+
+ADVANCED DRIVING ANALYSIS
+-------------------------
+After at least one valid lap has been completed, the application can compare
+current-lap samples with the saved best-lap reference at matching lap distances.
+The comparison reports observed speed, throttle, brake, steering and recorded
+world-position differences. Brake zones are inferred from brake-pedal input;
+they are not official circuit corner names.
+
+LIVE COACHING
+-------------
+Live Coach can provide brief cues from verified lap delta and matched-distance
+driver-input comparisons. In Auto language mode, the coaching language follows
+the most recently recognized driver language; before the first voice exchange,
+English is used as the fallback. Coaching has a cooldown to avoid excessive
+radio messages.
+
+LIMITATIONS
+-----------
+- Driving comparisons require a completed reference lap and overlapping samples.
+- Racing-line position offset is a world-position difference at matched lap
+  distance; it is not a certified lateral deviation from an ideal racing line.
+- Brake zones are inferred from pedal input and are not official corner labels.
+- The application does not infer tyre wear, fuel quantity, weather or car damage
+  from unverified raw telemetry signals.
+- Automated CI checks do not replace a physical test with F1 2014, a microphone,
+  speakers and a controller on the target Windows 10 PC.
+- Alex uses a lightweight local command/intent engine for telemetry-grounded
+  answers. This build does not include a general-purpose local LLM.

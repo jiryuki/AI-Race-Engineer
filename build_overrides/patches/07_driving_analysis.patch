@@ -1,0 +1,56 @@
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -622,6 +622,8 @@
+         session = self.telemetry_session.snapshot()
+         best = session.get("best_lap") or {}
+         previous = session.get("previous_lap") or {}
++        session_report = self.telemetry_session.report()
++        driving_analysis = session_report.get("driving_analysis") or {}
+         throttle = data.get("throttle")
+         brake = data.get("brake")
+         steering = data.get("steering")
+@@ -629,12 +631,19 @@
+         if throttle is not None and brake is not None and steering is not None:
+             driving_summary = (
+                 f"Current inputs: throttle {throttle * 100:.0f} percent, "
+                 f"brake {brake * 100:.0f} percent, steering {steering:+.2f}. "
+                 "Complete a reference lap for a meaningful comparison."
+             )
++        if driving_analysis.get("available"):
++            driving_summary = {
++                "English": driving_analysis.get("summary_en"),
++                "Indonesian": driving_analysis.get("summary_id"),
++            }
+         return {
+@@ -650,6 +659,7 @@
+             "lap_distance_m": data.get("lap_distance_m"),
+             "has_reference_lap": bool(best),
+             "driving_summary": driving_summary,
++            "driving_analysis": driving_analysis,
+         }
+@@ -855,6 +865,19 @@
+                     f"Peak brake {zone['peak_brake'] * 100:.0f}% | "
+                     f"Entry {zone['entry_speed_kmh']:.0f} km/h | "
+                     f"Minimum {zone['min_speed_kmh']:.0f} km/h | Throttle pickup unavailable\n"
+                 )
++        analysis = report.get("driving_analysis") or {}
++        output.insert("end", "\nDRIVING COMPARISON AGAINST BEST LAP\n")
++        if not analysis.get("available"):
++            output.insert("end", "A completed reference lap and overlapping current-lap samples are required.\n")
++        else:
++            metrics = analysis.get("metrics") or {}
++            speed_delta = metrics.get("average_speed_delta_kmh")
++            throttle_delta = metrics.get("average_throttle_delta")
++            steering_delta = metrics.get("average_absolute_steering_delta")
++            output.insert("end", f"Compared samples: {analysis.get('points_compared', 0)}\n")
++            if speed_delta is not None:
++                output.insert("end", f"Average speed difference: {speed_delta:+.1f} km/h\n")
++            if throttle_delta is not None:
++                output.insert("end", f"Average throttle difference: {throttle_delta * 100:+.0f} percentage points\n")
++            if steering_delta is not None:
++                output.insert("end", f"Mean absolute steering difference: {steering_delta:.2f}\n")
++            for item in (analysis.get("recommendations") or [])[:4]:
++                output.insert("end", f"• {item.get('en', '')}\n")
+         output.insert("end", "\nLimitations:\n")
+         for item in report.get("limitations", []):
+             output.insert("end", f"• {item}\n")

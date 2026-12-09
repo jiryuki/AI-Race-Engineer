@@ -1,0 +1,29 @@
+--- a/voice/voice_runtime.py
++++ b/voice/voice_runtime.py
+@@ -69,6 +69,7 @@
+         self._recording_timer = None
+         self._last_response = ""
++        self.last_detected_language = "English"
+         self._device_names = []
+         self._lock = threading.RLock()
+@@ -213,6 +214,7 @@
+             lang, response = self.commands.respond(
+                 transcript, context, language_mode=mode
+             )
++            self.last_detected_language = lang
+             speak_response = response != "__STOP_TTS__"
+             if not speak_response:
+                 self.tts.stop_speaking()
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -372,7 +372,10 @@
+         self.latest_decoded = decoded
+         snapshot = self.telemetry_session.add_packet(decoded, received_at=received_at)
+         if snapshot and self.settings.get("live_coaching_enabled", True):
+-            self.live_coach.evaluate(snapshot)
++            language_mode = self.settings.get("language_mode", "Auto")
++            if str(language_mode).lower() == "auto":
++                language_mode = getattr(self.voice_runtime, "last_detected_language", "English")
++            self.live_coach.evaluate(snapshot, language_mode=language_mode)
+ 
+     def _live_coach_message(self, message):

@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from engineer.driving_analysis import DrivingAnalysis
+
 
 class TelemetrySessionEngine:
     def __init__(self, database_path):
@@ -33,6 +35,7 @@ class TelemetrySessionEngine:
         self._completed_laps = []
         self._best_lap = None
         self._previous_lap = None
+        self._best_reference = {"rows": [], "distances": []}
         self._latest = None
         self._closed = False
         self._db.execute(
@@ -157,6 +160,7 @@ class TelemetrySessionEngine:
         if is_best:
             self._best_lap = dict(summary)
             self._best_samples = [dict(row) for row in samples]
+            self._best_reference = DrivingAnalysis.prepare_reference(self._best_samples)
         if len(self._completed_laps) > 200:
             self._completed_laps = self._completed_laps[-200:]
 
@@ -189,6 +193,11 @@ class TelemetrySessionEngine:
             )
             if reference_elapsed is not None:
                 delta = current["elapsed_s"] - reference_elapsed
+        reference_comparison = None
+        if self._current_samples and self._best_reference["rows"]:
+            reference_comparison = DrivingAnalysis.compare_at_distance(
+                self._current_samples[-1], self._best_reference
+            )
         return {
             "session_id": self.session_id, "current_lap": self._current_lap,
             "current_lap_samples": len(self._current_samples),
@@ -196,6 +205,7 @@ class TelemetrySessionEngine:
             "best_lap": best_lap,
             "previous_lap": dict(self._previous_lap) if self._previous_lap else None,
             "lap_delta_s": delta, "latest": latest,
+            "reference_comparison": reference_comparison,
         }
 
     def snapshot(self):
@@ -274,6 +284,7 @@ class TelemetrySessionEngine:
             best_samples = [dict(row) for row in getattr(self, "_best_samples", [])]
             current_samples = [dict(row) for row in self._current_samples]
             current = self._snapshot_locked()
+        driving_analysis = DrivingAnalysis.analyze(current_samples, best_samples, current_snapshot=current)
         return {
             "session_id": self.session_id, "completed_laps": laps,
             "best_lap": best, "previous_lap": previous,
@@ -288,6 +299,7 @@ class TelemetrySessionEngine:
                 for row in current_samples if row.get("world_x") is not None and row.get("world_z") is not None
             ],
             "current": current,
+            "driving_analysis": driving_analysis,
             "limitations": [
                 "Braking zones are inferred from brake input and are not official track-corner labels.",
                 "Racing-line comparison requires valid world-position samples from both laps.",
